@@ -245,13 +245,13 @@ body.present .hud{grid-template-columns:minmax(0,1fr)}
 'use strict';
 const $ = id => document.getElementById(id);
 const RM = matchMedia('(prefers-reduced-motion: reduce)');
-/*RAFFLE_CONFIG*/const CONFIG = {"title":"2026 LMT Fall raffle","prize":"One free seat in a LIVE class","names":null,"storageKey":"lmt-fall-2026-raffle","sheetUrl":"","sheetPollSeconds":15};/*END_RAFFLE_CONFIG*/
+/*RAFFLE_CONFIG*/const CONFIG = {"title":"2026 LMT Fall raffle","prize":"One free seat in a LIVE class","names":null,"storageKey":"lmt-fall-2026-raffle","sheetUrl":"https://docs.google.com/spreadsheets/d/e/2PACX-1vSnHR4Np7DZNDABsHaUXrsKUOcstCm-W02c2f7YdTp0ZCr6TE3vVg13ghREcBJKHYuteGzrlpqbDRbW/pub?gid=151776252&single=true&output=csv","sheetPollSeconds":15};/*END_RAFFLE_CONFIG*/
 const KEY = (CONFIG && CONFIG.storageKey) || 'live-raffle-v1';
 const SAMPLE = ['Emmy Noether','Carl Friedrich Gauss','Maryam Mirzakhani','Srinivasa Ramanujan','Sophie Germain','Leonhard Euler','Ada Lovelace','Évariste Galois','Katherine Johnson','Blaise Pascal','Hypatia of Alexandria','Alan Turing','Sofya Kovalevskaya','Paul Erdős','Mary Cartwright','John von Neumann','Julia Robinson','Pierre de Fermat','Grace Hopper','Bernhard Riemann','Émilie du Châtelet','David Hilbert','Florence Nightingale','Kurt Gödel'];
 const HUES = ['#ff4d8d','#4de1ff','#ffd84d','#a98bff','#ff9a4d','#7cff9b','#6fa8ff'];
 
 const PRESET = Array.isArray(CONFIG.names) && CONFIG.names.length > 0;
-let S = { title: CONFIG.title || 'Raffle', prize: CONFIG.prize || '', raw: PRESET ? CONFIG.names.join('\n') : SAMPLE.join('\n'), sample: !PRESET, log:[], sound:true, sheetUrl: CONFIG.sheetUrl || '', sheetCache: [], sheetAt: 0 };
+let S = { title: CONFIG.title || 'Raffle', prize: CONFIG.prize || '', raw: PRESET ? CONFIG.names.join('\n') : (CONFIG.sheetUrl ? '' : SAMPLE.join('\n')), sample: !PRESET && !CONFIG.sheetUrl, log:[], sound:true, sheetUrl: CONFIG.sheetUrl || '', sheetCache: [], sheetAt: 0 };
 let entrants = [], pool = [], phase = 'idle', current = null, present = false;
 
 /* ---------- names ---------- */
@@ -842,6 +842,8 @@ function start(data){
   if (!Array.isArray(S.log)) S.log = [];
   S.log.forEach(l => { if (l.status === 'pending') l.status = 'confirmed' === l.status ? l.status : 'pending'; });
   if (!S.sheetUrl && CONFIG.sheetUrl) S.sheetUrl = CONFIG.sheetUrl;
+  /* with a built-in sheet, sample names never enter the draw, even from an earlier visit */
+  if (CONFIG.sheetUrl && S.sample) { S.raw = ''; S.sample = false; }
   if (!Array.isArray(S.sheetCache)) S.sheetCache = [];
   addFromHash();
   $('names').value = S.raw; $('inTitle').value = S.title; $('inPrize').value = S.prize; $('sheetUrl').value = S.sheetUrl || '';
