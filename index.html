@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live raffle</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  color-scheme: dark;
+  /* layout: one full-bleed canvas brain; HUD chrome floats over it: title + status on top, organizer panel right, command bar bottom, winner card dead centre */
+  --void:#04050c;
+  --ink:#eaf2ff;
+  --dim:#8d9abd;
+  --line:rgba(150,190,255,.30);
+  --glass:rgba(13,18,38,.72);
+  --violet:#8b5cf6;
+  --live:#7cff9b;
+  --hot:#ff4d8d;
+  --gold:#ffe9a8;
+  --f-display:'Instrument Serif','Iowan Old Style','Palatino Linotype',Georgia,serif;
+  --f-pixel:'Silkscreen','Lucida Console','Courier New',monospace;
+  --f-mono:'JetBrains Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--void);color:var(--ink);font:14px/1.45 var(--f-mono);overflow:hidden;-webkit-font-smoothing:antialiased}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#fx{pointer-events:none;z-index:6}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+
+.hud{position:fixed;inset:0;z-index:3;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr) auto;gap:14px;padding:18px;pointer-events:none}
+.hud>*{pointer-events:auto}
+.top{grid-column:1/-1;display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.brand{display:flex;flex-direction:column;gap:6px;min-width:0;max-width:min(60ch,100%)}
+.tag{font:700 11px/1 var(--f-pixel);letter-spacing:.14em;text-transform:uppercase;color:var(--live);overflow-wrap:anywhere}
+.prize{font:400 clamp(22px,2.6vw,38px)/1.05 var(--f-display);margin:0;text-wrap:balance;overflow-wrap:anywhere}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.pill{font:400 10px/1 var(--f-pixel);letter-spacing:.12em;text-transform:uppercase;border:1px solid var(--line);border-radius:999px;padding:9px 13px;background:rgba(8,12,28,.62);color:var(--ink);cursor:pointer;transition:border-color .2s,background .2s,transform .12s}
+.pill:hover{border-color:rgba(200,225,255,.75);background:rgba(20,28,58,.8)}
+.pill:active{transform:scale(.96)}
+.pill[aria-pressed="true"]{border-color:var(--live);color:var(--live)}
+.status{display:inline-flex;align-items:center;gap:9px;font:400 10px/1 var(--f-pixel);letter-spacing:.14em;text-transform:uppercase;border:1px solid rgba(190,220,255,.6);border-radius:999px;padding:9px 14px;background:rgba(8,12,28,.62);box-shadow:0 0 18px rgba(120,170,255,.25) inset}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--live);box-shadow:0 0 10px var(--live)}
+.status.busy .dot{background:var(--gold);box-shadow:0 0 12px var(--gold);animation:blink .5s steps(2) infinite}
+.status.locked .dot{background:var(--hot);box-shadow:0 0 12px var(--hot)}
+.swap{display:inline-block;transition:filter .13s,opacity .13s,transform .13s}
+.swapping{filter:blur(6px);opacity:0;transform:translateY(3px)}
+
+.center{grid-column:1;grid-row:2;position:relative;min-height:0;pointer-events:none}
+.card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(96%,1500px);text-align:center;opacity:0;transition:opacity .35s;pointer-events:none}
+.card::before{content:"";position:absolute;inset:-28% -6%;background:radial-gradient(closest-side,rgba(4,5,12,.9),rgba(4,5,12,.62) 55%,rgba(4,5,12,0));z-index:-1}
+.card.show{opacity:1}
+.card-label{font:700 clamp(11px,1.2vw,18px)/1 var(--f-pixel);letter-spacing:.3em;text-transform:uppercase;color:var(--dim);margin-bottom:.9em;display:inline-flex;align-items:center;gap:.7em}
+.card.search .card-label span{background:linear-gradient(90deg,var(--dim) 0%,var(--dim) 38%,#fff 50%,var(--dim) 62%,var(--dim) 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sweep 1.5s linear infinite}
+.card.win .card-label{color:var(--gold)}
+.card-name{font:400 clamp(30px,5vw,84px)/1 var(--f-display);margin:0;overflow-wrap:anywhere;text-wrap:balance;text-shadow:0 2px 30px rgba(4,5,12,.9)}
+.card.win .card-name{font-size:var(--win-size,clamp(56px,10.5vw,200px));color:#fff;text-shadow:0 0 42px rgba(255,236,170,.55),0 2px 30px rgba(4,5,12,.95);animation:rise .7s cubic-bezier(.2,.9,.2,1) both}
+.card-sub{font:400 clamp(12px,1.25vw,19px)/1.4 var(--f-mono);color:var(--dim);margin-top:1.1em;opacity:0}
+.card.win .card-sub{animation:rise .7s .22s cubic-bezier(.2,.9,.2,1) both}
+.check{width:1.5em;height:1.5em;display:none}
+.card.confirmed .check{display:inline-block}
+.check path{fill:none;stroke:var(--live);stroke-width:3;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:30;stroke-dashoffset:30}
+.card.confirmed .check path{animation:drawcheck .45s .1s ease-out forwards}
+
+.toast{position:absolute;left:50%;bottom:6px;transform:translate(-50%,16px);opacity:0;font:400 11px/1.3 var(--f-pixel);letter-spacing:.08em;text-transform:uppercase;background:rgba(10,14,30,.94);border:1px solid var(--line);border-radius:10px;padding:10px 14px;max-width:92%;text-align:center;transition:transform .16s ease-in,opacity .16s ease-in;pointer-events:none}
+.toast.on{transform:translate(-50%,0);opacity:1;transition:transform .34s cubic-bezier(.2,1.3,.3,1),opacity .25s}
+
+.panel{grid-column:2;grid-row:2/4;width:340px;background:var(--glass);border:1px solid var(--line);border-radius:14px;padding:16px;overflow:auto;display:flex;flex-direction:column;gap:14px;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.panel h2{font:700 11px/1 var(--f-pixel);letter-spacing:.16em;text-transform:uppercase;margin:0;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.panel h2 small{font:400 10px/1 var(--f-pixel);color:var(--dim);letter-spacing:.1em}
+.count{font:400 44px/1 var(--f-display);font-variant-numeric:tabular-nums;display:inline-flex}
+.count span{display:inline-block;animation:pop .42s cubic-bezier(.2,1.5,.4,1) both}
+.countrow{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.countrow em{font-style:normal;color:var(--dim);font-size:12px}
+textarea,input[type=text]{width:100%;background:rgba(4,6,16,.7);border:1px solid rgba(150,190,255,.22);border-radius:10px;padding:10px 12px;color:var(--ink)}
+textarea{min-height:170px;resize:vertical;line-height:1.5;white-space:pre;overflow:auto}
+textarea:focus,input[type=text]:focus{border-color:rgba(190,220,255,.7);outline:none;box-shadow:0 0 0 3px rgba(120,170,255,.18)}
+label{font:400 10px/1 var(--f-pixel);letter-spacing:.12em;text-transform:uppercase;color:var(--dim);display:block;margin-bottom:6px}
+.hint{color:var(--dim);font-size:12px;margin:0}
+.note{border:1px solid rgba(255,233,168,.4);background:rgba(255,233,168,.07);color:var(--gold);border-radius:10px;padding:9px 11px;font-size:12px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.note[hidden]{display:none}
+.mini{font:400 10px/1 var(--f-pixel);letter-spacing:.1em;text-transform:uppercase;border:1px solid currentColor;border-radius:999px;padding:7px 10px;background:transparent;cursor:pointer;color:inherit}
+.mini:hover{background:rgba(255,255,255,.08)}
+.fields{display:grid;gap:10px}
+.log{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.log li{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:baseline;border-bottom:1px dashed rgba(150,190,255,.16);padding-bottom:6px;font-size:12.5px}
+.log .n{color:var(--dim);font-variant-numeric:tabular-nums}
+.log .nm{overflow-wrap:anywhere}
+.log .st{font:400 9px/1 var(--f-pixel);letter-spacing:.1em;text-transform:uppercase;border-radius:999px;padding:5px 7px;border:1px solid currentColor}
+.st.pending{color:var(--gold)}.st.confirmed{color:var(--live)}.st.redrawn{color:var(--dim)}
+.log .dt{grid-column:2/-1;color:var(--dim);font-size:11.5px;overflow-wrap:anywhere}
+details{border-top:1px solid rgba(150,190,255,.16);padding-top:10px}
+summary{font:400 10px/1.2 var(--f-pixel);letter-spacing:.12em;text-transform:uppercase;color:var(--dim);cursor:pointer}
+details p,details li{color:#c4cfea;font-size:12.5px}
+details ul{padding-left:18px;margin:8px 0 0}
+.fallback{display:none}
+.fallback.on{display:block}
+.fallback textarea{min-height:110px;white-space:pre-wrap}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.sheetbox .hint{flex:1;min-width:0}
+.hint.ok{color:#7cff9b}
+.hint.bad{color:var(--hot)}
+
+.bar{grid-column:1;grid-row:3;display:flex;align-items:center;gap:14px 18px;flex-wrap:wrap;justify-content:space-between;background:linear-gradient(90deg,rgba(14,20,44,.82),rgba(84,56,170,.6));border:1px solid rgba(196,178,255,.5);border-radius:16px;padding:14px 16px 14px 20px;box-shadow:0 0 40px rgba(110,80,220,.22)}
+.say{min-width:0;flex:1 1 260px}
+.who{font:700 10px/1 var(--f-pixel);letter-spacing:.16em;color:var(--live);text-transform:uppercase;margin-bottom:6px}
+.msg{font-size:15px;overflow-wrap:anywhere}
+.keys{font:400 9px/1.5 var(--f-pixel);letter-spacing:.12em;color:var(--dim);text-transform:uppercase;margin-top:6px}
+.acts{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.draw{font:700 15px/1 var(--f-pixel);letter-spacing:.14em;text-transform:uppercase;border:0;border-radius:12px;padding:18px 26px;cursor:pointer;color:#070a18;background:linear-gradient(135deg,#ffffff,#cfe0ff);box-shadow:0 0 0 1px rgba(255,255,255,.6),0 0 44px rgba(150,180,255,.5);transition:transform .12s,box-shadow .2s,opacity .2s}
+.draw:hover{box-shadow:0 0 0 1px #fff,0 0 60px rgba(170,200,255,.75)}
+.draw:active{transform:scale(.97)}
+.draw[disabled]{opacity:.55;cursor:progress}
+.draw.shake{animation:shake .5s}
+.ghost{font:400 11px/1 var(--f-pixel);letter-spacing:.12em;text-transform:uppercase;border:1px solid rgba(220,210,255,.6);border-radius:12px;padding:15px 16px;background:rgba(10,12,30,.5);cursor:pointer}
+.ghost:hover{background:rgba(40,32,90,.7)}
+[hidden]{display:none!important}
+#btnNames{display:none}
+
+body.present .panel,body.present .keys{display:none}
+body.present .hud{grid-template-columns:minmax(0,1fr)}
+
+@keyframes blink{50%{opacity:.25}}
+@keyframes sweep{from{background-position:120% 0}to{background-position:-120% 0}}
+@keyframes rise{from{opacity:0;transform:translateY(.35em);filter:blur(14px)}to{opacity:1;transform:none;filter:blur(0)}}
+@keyframes pop{from{opacity:0;transform:translateY(.4em) scale(.7)}to{opacity:1;transform:none}}
+@keyframes shake{0%,100%{transform:none}15%{transform:translateX(-9px)}32%{transform:translateX(8px)}50%{transform:translateX(-6px)}68%{transform:translateX(4px)}84%{transform:translateX(-2px)}}
+@keyframes drawcheck{to{stroke-dashoffset:0}}
+
+@media (max-width:860px){
+  .hud{grid-template-columns:minmax(0,1fr);padding:16px;gap:10px}
+  #btnNames{display:inline-block}
+  .panel{display:none;position:fixed;left:16px;right:16px;top:84px;bottom:16px;width:auto;z-index:8;background:rgba(9,13,30,.96)}
+  body.sheet .panel{display:flex}
+  body.present.sheet .panel{display:none}
+  .keys{display:none}
+  .draw{flex:1 1 100%;padding:18px 16px}
+  .acts{flex:1 1 100%}
+  .ghost{flex:1 1 auto}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition:none!important}
+  .card.search .card-label span{background:none;color:var(--dim)}
+}
+</style>
+</head>
+<body>
+<canvas id="brain" aria-hidden="true"></canvas>
+<canvas id="fx" aria-hidden="true"></canvas>
+
+<div class="hud">
+  <header class="top">
+    <div class="brand">
+      <div class="tag" id="outTitle">2026 LMT Fall raffle</div>
+      <p class="prize" id="outPrize">One free seat in a LIVE class</p>
+    </div>
+    <div class="controls">
+      <div class="status" id="status" role="status"><i class="dot"></i><span class="swap" id="statusText">Standing by</span></div>
+      <button class="pill" id="btnNames" type="button" aria-pressed="false">Names</button>
+      <button class="pill" id="btnSound" type="button" aria-pressed="true">Sound on</button>
+      <button class="pill" id="btnPresent" type="button" aria-pressed="false">Present</button>
+      <button class="pill" id="btnFull" type="button">Fullscreen</button>
+    </div>
+  </header>
+
+  <main class="center" id="center">
+    <div class="card" id="card" aria-live="assertive">
+      <div class="card-label"><span id="cardLabel">Searching</span>
+        <svg class="check" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg>
+      </div>
+      <p class="card-name" id="cardName"></p>
+      <div class="card-sub" id="cardSub"></div>
+    </div>
+    <div class="toast" id="toast" role="status"></div>
+  </main>
+
+  <aside class="panel" id="panel" aria-label="Organizer panel">
+    <h2>Entrants <small id="poolInfo"></small></h2>
+    <div class="countrow"><div class="count" id="count" aria-label="0 entrants"></div><em id="countNote">in the draw</em></div>
+    <div class="note" id="sampleNote"><span>Sample names are loaded. Paste your list to replace them.</span><button class="mini" id="btnClear" type="button">Clear</button></div>
+    <div class="sheetbox">
+      <label for="sheetUrl">Live Google Sheet</label>
+      <input type="text" id="sheetUrl" autocomplete="off" spellcheck="false" placeholder="Paste the sheet's Publish to web CSV link">
+      <div class="row" style="margin-top:8px"><button class="mini" id="btnSync" type="button">Sync now</button><span class="hint" id="sheetStatus">Not connected.</span></div>
+    </div>
+    <div>
+      <label for="names">Names, one per line</label>
+      <textarea id="names" spellcheck="false" autocomplete="off" placeholder="Ada Park&#10;Noah Kim&#9;Grade 7&#9;parent@example.com"></textarea>
+    </div>
+    <p class="hint">Names from the live sheet are added on top of these, and a name already listed is not added twice. Paste straight from a spreadsheet: anything after a tab (grade, contact) stays private, and only the name goes on the big screen.</p>
+    <div class="note" id="noNameNote" hidden></div>
+    <div class="note" id="dupNote" hidden><span id="dupText"></span><button class="mini" id="btnDedupe" type="button">Remove duplicates</button></div>
+    <div class="fields">
+      <div><label for="inTitle">Event</label><input type="text" id="inTitle" maxlength="80" autocomplete="off"></div>
+      <div><label for="inPrize">Prize</label><input type="text" id="inPrize" maxlength="120" autocomplete="off"></div>
+    </div>
+    <div>
+      <h2>Draw log <small id="logCount"></small></h2>
+      <ol class="log" id="log"></ol>
+      <p class="hint" id="logEmpty">No draws yet.</p>
+      <div class="row" style="margin-top:10px">
+        <button class="mini" id="btnCopyLog" type="button" hidden>Copy result</button>
+        <button class="mini" id="btnReset" type="button" hidden>Reset log</button>
+        <button class="mini" id="btnResetYes" type="button" hidden style="color:var(--hot)">Yes, erase the log</button>
+        <button class="mini" id="btnResetNo" type="button" hidden>Keep it</button>
+      </div>
+      <div class="fallback" id="fallback"><label for="fallbackText">Copy was blocked here. Select this and copy it</label><textarea id="fallbackText" readonly></textarea></div>
+    </div>
+    <details>
+      <summary>How the draw works</summary>
+      <p>The winner is chosen the instant you press Draw, using your browser's cryptographic random generator with rejection sampling, so every name still in the draw has exactly the same chance. The animation only reveals a result that is already fixed. A name that has been drawn (confirmed or redrawn) leaves the pool.</p>
+      <p>With a live sheet connected, the page checks it every 15 seconds and new entries join the draw on the next check. Nothing changes while a draw is running. Only the sheet's name column is read; email addresses are ignored.</p>
+    </details>
+    <details>
+      <summary>After the draw</summary>
+      <ul>
+        <li>Confirm the winner is in the room, then press Confirm winner.</li>
+        <li>Press Copy result and email the sponsor the winner's name, grade and contact info.</li>
+        <li>Give the winner the sponsor's support address: support@poshenloh.com (check it against the sponsor's email first).</li>
+      </ul>
+    </details>
+  </aside>
+
+  <footer class="bar">
+    <div class="say">
+      <div class="who">Raffle</div>
+      <div class="msg"><span class="swap" id="msg">Online and ready.</span></div>
+      <div class="keys">Space draw · P present · F fullscreen · S sound</div>
+    </div>
+    <div class="acts">
+      <button class="ghost" id="btnConfirm" type="button" hidden>Confirm winner</button>
+      <button class="ghost" id="btnAgain" type="button" hidden>Not here, draw again</button>
+      <button class="ghost" id="btnCopy" type="button" hidden>Copy result</button>
+      <button class="draw" id="btnDraw" type="button"><span class="swap" id="drawText">Draw the winner</span></button>
+    </div>
+  </footer>
+</div>
+
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const RM = matchMedia('(prefers-reduced-motion: reduce)');
+/*RAFFLE_CONFIG*/const CONFIG = {"title":"2026 LMT Fall raffle","prize":"One free seat in a LIVE class","names":null,"storageKey":"lmt-fall-2026-raffle","sheetUrl":"","sheetPollSeconds":15};/*END_RAFFLE_CONFIG*/
+const KEY = (CONFIG && CONFIG.storageKey) || 'live-raffle-v1';
+const SAMPLE = ['Emmy Noether','Carl Friedrich Gauss','Maryam Mirzakhani','Srinivasa Ramanujan','Sophie Germain','Leonhard Euler','Ada Lovelace','Évariste Galois','Katherine Johnson','Blaise Pascal','Hypatia of Alexandria','Alan Turing','Sofya Kovalevskaya','Paul Erdős','Mary Cartwright','John von Neumann','Julia Robinson','Pierre de Fermat','Grace Hopper','Bernhard Riemann','Émilie du Châtelet','David Hilbert','Florence Nightingale','Kurt Gödel'];
+const HUES = ['#ff4d8d','#4de1ff','#ffd84d','#a98bff','#ff9a4d','#7cff9b','#6fa8ff'];
+
+const PRESET = Array.isArray(CONFIG.names) && CONFIG.names.length > 0;
+let S = { title: CONFIG.title || 'Raffle', prize: CONFIG.prize || '', raw: PRESET ? CONFIG.names.join('\n') : SAMPLE.join('\n'), sample: !PRESET, log:[], sound:true, sheetUrl: CONFIG.sheetUrl || '', sheetCache: [], sheetAt: 0 };
+let entrants = [], pool = [], phase = 'idle', current = null, present = false;
+
+/* ---------- names ---------- */
+function parseLine(line){
+  let parts, text = line;
+  const pre = [];
+  /* "Noah Kim (Grade 7, 555-0142)": take bracketed contact details out before looking for commas */
+  if (!/[\t|;]/.test(text)) text = text.replace(/<[^>]*>|\([^)]*\)|\[[^\]]*\]/g, m => { if (!/[\d@]/.test(m)) return m; pre.push(m.slice(1, -1)); return ' '; });
+  if (/[\t|;]/.test(text)) parts = text.split(/[\t|;]/);
+  else { const c = text.split(','); parts = (c.length > 1 && c.slice(1).some(p => /[\d@]/.test(p))) ? c : [text]; }
+  parts = parts.map(p => p.trim());
+  /* contact details typed into the name itself never reach the stage */
+  let name = parts[0] || '';
+  const moved = [];
+  const sp = name.split(/\s{2,}|\s+[-\u2013\u2014]\s+/);
+  if (sp.length > 1 && sp.slice(1).some(x => /[\d@]/.test(x))) { name = sp[0]; moved.push(...sp.slice(1)); }
+  name = name.replace(/<[^>]*>|\([^)]*\)|\[[^\]]*\]/g, m => { if (!/[\d@]/.test(m)) return m; moved.push(m.slice(1, -1)); return ' '; });
+  name = name.replace(/\S*@\S*/g, m => { moved.push(m); return ' '; });
+  name = name.replace(/\+?\d[\d ().\/-]{5,}\d/g, m => { moved.push(m); return ' '; });
+  name = name.replace(/\s+/g,' ').replace(/^[\s,;:|\-\u2013\u2014.]+|[\s,;:|\-\u2013\u2014]+$/g, '').trim();
+  const details = moved.concat(pre).map(x => x.trim()).concat(parts.slice(1)).filter(Boolean);
+  if (!name) { if (details.length) noName++; return null; }
+  return { name, details, key: name.normalize('NFKC').toLowerCase(), raw: line };
+}
+let noName = 0;
+function dupKey(e){ return e.key + '\u0001' + e.details.join('\u0001').normalize('NFKC').toLowerCase(); }
+function parse(raw){
+  const out = []; noName = 0;
+  for (const line of String(raw).split(/\r?\n/)) { const e = parseLine(line.trim()); if (e) out.push(e); }
+  return out;
+}
+/* unbiased integer in [0, n): rejection sampling over 32 random bits */
+function randInt(n){
+  if (!(n > 0)) throw new Error('empty pool');
+  const limit = Math.floor(4294967296 / n) * n, buf = new Uint32Array(1);
+  let x;
+  do { crypto.getRandomValues(buf); x = buf[0]; } while (x >= limit);
+  return x % n;
+}
+function buildPool(){
+  const taken = new Set(), byKey = [];
+  for (const l of S.log) {
+    const i = l.raw ? entrants.findIndex((e, j) => !taken.has(j) && e.raw === l.raw) : -1;
+    if (i >= 0) taken.add(i); else byKey.push(l.key);
+  }
+  for (const k of byKey) { const i = entrants.findIndex((e, j) => !taken.has(j) && e.key === k); if (i >= 0) taken.add(i); }
+  pool = [];
+  entrants.forEach((e, i) => { if (!taken.has(i)) pool.push(i); });
+}
+/* a line is a repeat when the same name appears with the same details earlier,
+   or when it has no details and another line with that name has some (a typed name plus a form entry) */
+function dupFlags(){
+  const groups = new Map(), dk = entrants.map(dupKey), flags = entrants.map(() => false);
+  entrants.forEach((e, i) => { const g = groups.get(e.key); if (g) g.push(i); else groups.set(e.key, [i]); });
+  for (const g of groups.values()) if (g.length > 1) for (const i of g) {
+    const bare = !entrants[i].details.length;
+    flags[i] = g.some(j => j !== i && ((dk[j] === dk[i] && j < i) || (bare && entrants[j].details.length > 0)));
+  }
+  return flags;
+}
+function dupCount(){ return dupFlags().filter(Boolean).length; }
+
+/* ---------- live Google Sheet ---------- */
+let sheetAdded = 0, sheetSkipped = 0, sheetBusy = false, sheetPending = null, sheetErr = '', sheetTimer = 0, sheetDebounce = 0;
+function mergeSheet(list){
+  const seen = new Set(list.map(e => e.key));
+  sheetAdded = 0; sheetSkipped = 0;
+  for (const n of (S.sheetCache || [])) {
+    const e = parseLine(String(n).trim()); if (!e) continue;
+    if (seen.has(e.key)) { sheetSkipped++; continue; }
+    seen.add(e.key); e.fromSheet = true; list.push(e); sheetAdded++;
+  }
+  return list;
+}
+/* accepts a Publish to web link (CSV or web page), a normal sheet link (needs link sharing), or any CSV URL */
+function sheetCsvUrl(u){
+  u = String(u || '').trim(); if (!u) return '';
+  if (/\/spreadsheets\/d\/e\//.test(u)) {
+    u = u.replace('/pubhtml', '/pub');
+    if (/[?&]output=/.test(u)) u = u.replace(/([?&]output=)[^&#]*/, '$1csv'); else u += (u.includes('?') ? '&' : '?') + 'output=csv';
+    return u.replace(/#.*$/, '');
+  }
+  const m = u.match(/\/spreadsheets\/d\/([\w-]+)/);
+  if (m) { const g = u.match(/[#&?]gid=(\d+)/); return 'https://docs.google.com/spreadsheets/d/' + m[1] + '/gviz/tq?tqx=out:csv' + (g ? '&gid=' + g[1] : ''); }
+  return u;
+}
+function parseCsv(text){
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += c;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+/* only the name column is kept: a column whose header mentions a name, never the email or timestamp */
+function namesFromCsv(text){
+  const rows = parseCsv(String(text).replace(/^\uFEFF/, '')).filter(r => r.some(c => c.trim()));
+  if (!rows.length) return [];
+  const head = rows[0].map(c => c.trim().toLowerCase());
+  let col = head.findIndex(h => /name|student|entrant/.test(h) && !/e-?mail|time ?stamp/.test(h)), body = rows;
+  if (col >= 0) body = rows.slice(1); else col = 0;
+  return body.map(r => (r[col] || '').trim()).filter(Boolean);
+}
+function setSheetStatus(){
+  const el = $('sheetStatus'); el.classList.remove('ok', 'bad');
+  const n = (S.sheetCache || []).length, at = S.sheetAt ? timeStr(S.sheetAt) : '';
+  if (!sheetCsvUrl(S.sheetUrl)) { el.textContent = 'Not connected. Only the names below are in the draw.'; return; }
+  if (sheetBusy && !S.sheetAt) { el.textContent = 'Connecting...'; return; }
+  if (sheetErr) { el.classList.add('bad'); el.textContent = "Couldn't load the sheet (" + sheetErr + ')' + (S.sheetAt ? '. Using the copy from ' + at + ', ' + n + (n === 1 ? ' name.' : ' names.') : '.'); return; }
+  el.classList.add('ok');
+  el.textContent = 'Live: ' + n + (n === 1 ? ' name' : ' names') + ' in the sheet' + (sheetSkipped ? ', ' + sheetSkipped + ' already listed' : '') + '. Checked ' + at + '.' + (sheetPending ? ' New names join when this draw is done.' : '');
+}
+async function syncSheet(){
+  const url = sheetCsvUrl(S.sheetUrl);
+  if (!url || sheetBusy) { setSheetStatus(); return; }
+  sheetBusy = true; setSheetStatus();
+  try {
+    const r = await fetch(url + (url.includes('?') ? '&' : '?') + '_=' + Date.now(), { cache: 'no-store', credentials: 'omit' });
+    if (!r.ok) throw new Error('error ' + r.status);
+    const text = await r.text();
+    if (/^\s*</.test(text)) throw new Error('not published as CSV');
+    sheetPending = namesFromCsv(text); sheetErr = ''; S.sheetAt = Date.now();
+    applySheet();
+  } catch (e) { sheetErr = (e && e.message && !/fetch/i.test(e.message)) ? e.message : 'no connection, or the sheet is not published'; }
+  finally { sheetBusy = false; setSheetStatus(); }
+}
+function applySheet(){
+  if (!sheetPending || phase !== 'idle') { setSheetStatus(); return; }
+  const names = sheetPending; sheetPending = null;
+  const changed = JSON.stringify(names) !== JSON.stringify(S.sheetCache || []);
+  S.sheetCache = names;
+  if (S.sample && names.length) { S.raw = ''; S.sample = false; $('names').value = ''; }
+  save();
+  if (changed) refresh(true); else setSheetStatus();
+}
+function startSheet(){
+  clearInterval(sheetTimer);
+  sheetTimer = setInterval(() => { if (!document.hidden) syncSheet(); }, Math.max(5, CONFIG.sheetPollSeconds || 15) * 1000);
+  syncSheet();
+}
+/* a private setup link like #add=Ada Park|Noah Kim adds names to this browser only; the names never live in the page's code */
+function addFromHash(){
+  const m = location.hash.match(/^#add=(.*)$/); if (!m) return;
+  let names = [];
+  try { names = decodeURIComponent(m[1].replace(/\+/g, ' ')).split('|').map(s => s.trim()).filter(Boolean); } catch (e) {}
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { location.hash = ''; }
+  if (!names.length) return;
+  if (S.sample) { S.raw = ''; S.sample = false; }
+  const have = new Set(parse(S.raw).map(e => e.key)), add = names.filter(n => { const e = parseLine(n); if (!e || have.has(e.key)) return false; have.add(e.key); return true; });
+  if (add.length) S.raw = (S.raw.trim() ? S.raw.replace(/\s+$/, '') + '\n' : '') + add.join('\n');
+  save(); setTimeout(() => toast(add.length ? 'Added ' + add.length + (add.length === 1 ? ' name' : ' names') + ' to this browser.' : 'Those names are already in the list.'), 400);
+}
+
+/* ---------- small UI helpers ---------- */
+function swap(el, text){
+  if (el.textContent === text) return;
+  if (RM.matches) { el.textContent = text; return; }
+  el.classList.add('swapping');
+  setTimeout(() => { el.textContent = text; el.classList.remove('swapping'); }, 130);
+}
+function setCount(n){
+  const el = $('count'), s = String(n);
+  if (el.dataset.v === s) return;
+  el.dataset.v = s; el.textContent = '';
+  [...s].forEach((d, i) => { const sp = document.createElement('span'); sp.textContent = d; sp.style.animationDelay = (i * 60) + 'ms'; el.appendChild(sp); });
+  el.setAttribute('aria-label', s + ' entrants');
+}
+let toastTimer = 0;
+function toast(text, ms = 2600){
+  const t = $('toast'); t.textContent = text; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), ms);
+}
+function setStatus(text, cls){ const s = $('status'); s.classList.remove('busy','locked'); if (cls) s.classList.add(cls); swap($('statusText'), text); }
+function timeStr(ts){ return new Date(ts).toLocaleTimeString([], {hour:'numeric', minute:'2-digit', second:'2-digit'}); }
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+
+/* ---------- render the organizer side ---------- */
+function refresh(rebuildBrain){
+  entrants = mergeSheet(parse(S.raw));
+  buildPool();
+  setCount(pool.length);
+  $('countNote').textContent = pool.length === 1 ? 'name in the draw' : 'names in the draw';
+  $('poolInfo').textContent = entrants.length !== pool.length ? entrants.length + ' listed' : '';
+  const d = dupCount();
+  $('dupNote').hidden = d === 0;
+  $('dupText').textContent = d === 1 ? '1 repeated entry.' : d + ' repeated entries.';
+  $('noNameNote').hidden = noName === 0;
+  $('noNameNote').textContent = noName === 1 ? '1 line has contact details but no name, so it is not in the draw.' : noName + ' lines have contact details but no name, so they are not in the draw.';
+  $('sampleNote').hidden = !S.sample;
+  $('outTitle').textContent = S.title || 'Raffle';
+  $('outPrize').textContent = S.prize || '';
+  renderLog();
+  if (phase === 'idle') idleMessage();
+  setSheetStatus();
+  if (rebuildBrain) scheduleRebuild();
+}
+function idleMessage(){
+  let m;
+  if (!entrants.length) m = 'Add names in the panel to begin.';
+  else if (!pool.length) m = 'Everyone listed has been drawn. Reset the log to start over.';
+  else m = (S.sample ? 'Sample data. ' : 'Online and ready. ') + pool.length + (pool.length === 1 ? ' name' : ' names') + ' in the draw.';
+  swap($('msg'), m);
+  setStatus(S.sample ? 'Sample data' : 'Standing by');
+}
+function renderLog(){
+  const ol = $('log'); ol.textContent = '';
+  S.log.forEach((l, i) => {
+    const li = document.createElement('li');
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = '#' + (i + 1);
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = l.name;
+    const st = document.createElement('span'); st.className = 'st ' + l.status; st.textContent = l.status;
+    const dt = document.createElement('span'); dt.className = 'dt'; dt.textContent = timeStr(l.t) + (l.details && l.details.length ? ' · ' + l.details.join(' · ') : '');
+    li.append(n, nm, st, dt); ol.appendChild(li);
+  });
+  const has = S.log.length > 0;
+  $('logEmpty').hidden = has; $('btnReset').hidden = !has || !$('btnResetYes').hidden; $('btnCopyLog').hidden = !has;
+  $('logCount').textContent = has ? S.log.length + (S.log.length === 1 ? ' draw' : ' draws') : '';
+}
+function resultText(){
+  const final = [...S.log].reverse().find(l => l.status !== 'redrawn');
+  const lines = ['Raffle result: ' + (S.title || 'Raffle'), 'Prize: ' + (S.prize || '')];
+  if (final) {
+    lines.push('Winner: ' + final.name + (final.status === 'confirmed' ? ' (confirmed)' : ' (not yet confirmed)'));
+    if (final.details && final.details.length) lines.push('Details: ' + final.details.join(' · '));
+    lines.push('Drawn: ' + new Date(final.t).toLocaleString());
+    lines.push('Names in that draw: ' + final.poolSize);
+  }
+  const re = S.log.filter(l => l.status === 'redrawn');
+  if (re.length) lines.push('Drawn earlier but not present: ' + re.map(l => l.name).join(', '));
+  lines.push('Method: cryptographic random pick with equal odds for every name in the draw.');
+  return lines.join('\n');
+}
+function copyResult(btn){
+  const text = resultText();
+  const fail = () => { const f = $('fallback'); f.classList.add('on'); const ta = $('fallbackText'); ta.value = text; if (present) togglePresent(false); if (innerWidth <= 860) document.body.classList.add('sheet'); ta.focus(); ta.select(); toast('Copy was blocked. The text is in the panel to select.', 4200); };
+  try { navigator.clipboard.writeText(text).then(() => { toast('Result copied'); burst(btn, 26); }, fail); } catch (e) { fail(); }
+}
+
+/* ---------- sound ---------- */
+let AC = null;
+function audio(){ if (!S.sound) return null; try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); return AC; } catch (e) { return null; } }
+function blip(freq, dur = .05, type = 'triangle', vol = .08){
+  const ac = audio(); if (!ac) return;
+  try { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+    o.type = type; o.frequency.value = freq; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur + .02); } catch (e) {}
+}
+function chord(){ [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => setTimeout(() => blip(f, 1.6, 'sine', .09), i * 70)); }
+
+/* ---------- the brain (canvas) ---------- */
+const cv = $('brain'), ctx = cv.getContext('2d');
+const fx = $('fx'), fctx = fx.getContext('2d');
+let W = 0, H = 0, DPR = 1, cx = 0, cy = 0, scale = 300;
+let nodes = [], clusters = [], links = [], scribbles = [], dust = [], rings = [], rays = [], labelIdx = [];
+let rot = 0, spin = 1, coreBoost = 0, dimOthers = 0, active = -1, beam = 0, winnerNode = -1, flareT = 0, tNow = 0;
+const sprites = {};
+function sprite(color){
+  if (sprites[color]) return sprites[color];
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, '#ffffff'); gr.addColorStop(.18, color); gr.addColorStop(.5, color + '55'); gr.addColorStop(1, color + '00');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return (sprites[color] = c);
+}
+function prng(seed){ let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function gaussFrom(r){ let u = 0; while (!u) u = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.2831853 * r()); }
+const first = s => (Array.from(s)[0] || '?').toUpperCase();
+
+let rebuildTimer = 0;
+function scheduleRebuild(){ clearTimeout(rebuildTimer); rebuildTimer = setTimeout(() => { rebuildTimer = 0; rebuild(); }, 180); }
+function rebuild(){
+  /* layout randomness is decorative only and seeded so the picture stays put while you type; the pick itself never uses it */
+  const r = prng(20261212), n = entrants.length;
+  const order = entrants.map((e, i) => i).sort((a, b) => entrants[a].name.localeCompare(entrants[b].name));
+  const K = n === 0 ? 0 : n < 6 ? Math.min(n, 3) : Math.min(7, Math.round(Math.sqrt(n) / 1.3) + 2);
+  clusters = []; nodes = new Array(n); links = []; scribbles = [];
+  for (let k = 0; k < K; k++) {
+    const a = k / K * 6.2831853 + .5, rad = .5 + .2 * r();
+    const from = Math.floor(k * n / K), to = Math.floor((k + 1) * n / K), size = to - from;
+    const c = { x: Math.cos(a) * rad, y: (r() - .5) * .34, z: Math.sin(a) * rad, hue: HUES[k % HUES.length], size, idx: [] };
+    const fa = first(entrants[order[from]].name), fb = first(entrants[order[to - 1]].name);
+    c.label = fa === fb ? fa : fa + ' – ' + fb; c.sub = size + (size === 1 ? ' name' : ' names');
+    clusters.push(c);
+    const sp = .12 + .1 * Math.min(1, size / 50);
+    for (let j = from; j < to; j++) {
+      const i = order[j];
+      nodes[i] = { x: c.x + gaussFrom(r) * sp, y: c.y + gaussFrom(r) * sp * .85, z: c.z + gaussFrom(r) * sp, k, ph: r() * 6.28 };
+      c.idx.push(i);
+    }
+    /* nearest-neighbour links inside the cluster (capped so 3000 names stay smooth) */
+    const ids = c.idx, cap = Math.min(ids.length, 420);
+    for (let p = 0; p < cap; p++) {
+      const A = nodes[ids[p]]; let b1 = -1, d1 = 1e9, b2 = -1, d2 = 1e9;
+      for (let q = 0; q < cap; q++) { if (q === p) continue; const B = nodes[ids[q]]; const d = (A.x - B.x) ** 2 + (A.y - B.y) ** 2 + (A.z - B.z) ** 2; if (d < d1) { d2 = d1; b2 = b1; d1 = d; b1 = q; } else if (d < d2) { d2 = d; b2 = q; } }
+      if (b1 >= 0 && p < b1) links.push([ids[p], ids[b1], k]); else if (b1 >= 0) links.push([ids[b1], ids[p], k]);
+      if (b2 >= 0 && (p + k) % 2 === 0) links.push([ids[p], ids[b2], k]);
+    }
+    /* constellation scribbles: decorative polylines in the cluster's hue */
+    for (let s = 0; s < 4; s++) {
+      const pts = []; let x = c.x + gaussFrom(r) * .1, y = c.y + gaussFrom(r) * .1, z = c.z + gaussFrom(r) * .1;
+      for (let t = 0; t < 11; t++) { pts.push([x, y, z]); x += gaussFrom(r) * .075; y += gaussFrom(r) * .07; z += gaussFrom(r) * .075; }
+      scribbles.push({ pts, k });
+    }
+  }
+  const step = Math.max(1, Math.ceil(n / 34)); labelIdx = [];
+  for (let j = 0; j < n; j += step) labelIdx.push(order[j]);
+}
+function buildStatic(){
+  const r = prng(7);
+  dust = []; for (let i = 0; i < 760; i++) { const rad = .12 + 1.25 * Math.sqrt(r()), a = r() * 6.2831853 + rad * 2.2; dust.push([Math.cos(a) * rad, gaussFrom(r) * .2 * (1.15 - rad * .5), Math.sin(a) * rad, .25 + r() * .75]); }
+  rings = [];
+  const ring = (count, rad, tiltZ, color, size) => { const pts = []; for (let i = 0; i < count; i++) { const a = i / count * 6.2831853; const x = Math.cos(a) * rad, z = Math.sin(a) * rad; pts.push([x * Math.cos(tiltZ), x * Math.sin(tiltZ), z]); } rings.push({ pts, color, size }); };
+  ring(150, 1.1, 0, '#7cff9b', 2.4); ring(120, 1.36, .22, '#b9c8ff', 1.5); ring(96, .84, -.3, '#9db4ff', 1.3);
+  rays = []; for (let i = 0; i < 44; i++) { const a = r() * 6.2831853, b = (r() - .5) * 1.7, len = .5 + r() * 1.5; rays.push([Math.cos(a) * Math.cos(b) * len, Math.sin(b) * len, Math.sin(a) * Math.cos(b) * len, .04 + r() * .09]); }
+}
+function resize(){
+  DPR = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+  for (const c of [cv, fx]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0); fctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const rc = $('center').getBoundingClientRect();
+  cx = rc.left + rc.width / 2; cy = rc.top + rc.height / 2;
+  scale = Math.max(150, Math.min(rc.width, rc.height * 1.55) * .44);
+}
+const TILT = .5, CT = Math.cos(TILT), ST = Math.sin(TILT), CAM = 3.2;
+let cr = 1, sr = 0;
+function proj(x, y, z, out){
+  const x1 = x * cr + z * sr, z1 = -x * sr + z * cr;
+  const y2 = y * CT - z1 * ST, z2 = y * ST + z1 * CT;
+  const p = CAM / (CAM + z2);
+  out[0] = cx + x1 * scale * p; out[1] = cy + y2 * scale * p; out[2] = p;
+}
+const P = [0, 0, 0], Q = [0, 0, 0];
+let px = new Float32Array(0), py = new Float32Array(0), pp = new Float32Array(0);
+
+function drawBrain(dt){
+  tNow += dt; rot += dt * .11 * spin * (RM.matches ? .25 : 1); cr = Math.cos(rot); sr = Math.sin(rot);
+  ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = '#04050c'; ctx.fillRect(0, 0, W, H);
+  const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * .75);
+  bg.addColorStop(0, 'rgba(34,40,92,.55)'); bg.addColorStop(.45, 'rgba(12,16,40,.35)'); bg.addColorStop(1, 'rgba(4,5,12,0)');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter';
+  const fade = 1 - dimOthers * .52;
+  /* dust */
+  ctx.fillStyle = '#b7c6ff';
+  for (const d of dust) { proj(d[0], d[1], d[2], P); ctx.globalAlpha = d[3] * .5 * P[2] * fade; const s = 1.3 * P[2]; ctx.fillRect(P[0], P[1], s, s); }
+  /* orbit rings */
+  for (const rg of rings) { ctx.fillStyle = rg.color; for (const q of rg.pts) { proj(q[0], q[1], q[2], P); ctx.globalAlpha = Math.min(1, (P[2] - .55) * 1.6) * (rg.size > 2 ? .9 : .45) * (fade + coreBoost * .3); const s = rg.size * P[2]; ctx.fillRect(P[0] - s / 2, P[1] - s / 2, s, s); } }
+  /* core rays + core */
+  proj(0, 0, 0, Q);
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
+  for (const ry of rays) { proj(ry[0], ry[1], ry[2], P); ctx.globalAlpha = ry[3] * (1 + coreBoost * 2.2) * fade; ctx.beginPath(); ctx.moveTo(Q[0], Q[1]); ctx.lineTo(P[0], P[1]); ctx.stroke(); }
+  const pulse = 1 + Math.sin(tNow * 2.1) * .05 + coreBoost * .55, cr0 = scale * .36 * pulse;
+  const cg = ctx.createRadialGradient(Q[0], Q[1], 0, Q[0], Q[1], cr0);
+  cg.addColorStop(0, 'rgba(255,255,255,1)'); cg.addColorStop(.12, 'rgba(255,250,225,.95)'); cg.addColorStop(.34, 'rgba(255,214,150,.30)'); cg.addColorStop(.62, 'rgba(160,140,255,.10)'); cg.addColorStop(1, 'rgba(120,140,255,0)');
+  ctx.globalAlpha = Math.min(1, .82 * fade + coreBoost * .4); ctx.fillStyle = cg; ctx.fillRect(Q[0] - cr0, Q[1] - cr0, cr0 * 2, cr0 * 2);
+  /* scribbles */
+  ctx.lineWidth = 1;
+  for (const s of scribbles) { ctx.strokeStyle = clusters[s.k].hue; ctx.globalAlpha = .3 * fade; ctx.beginPath(); s.pts.forEach((q, i) => { proj(q[0], q[1], q[2], P); if (i) ctx.lineTo(P[0], P[1]); else ctx.moveTo(P[0], P[1]); }); ctx.stroke(); }
+  /* project nodes once */
+  const n = nodes.length;
+  if (px.length < n) { px = new Float32Array(n); py = new Float32Array(n); pp = new Float32Array(n); }
+  for (let i = 0; i < n; i++) { const nd = nodes[i]; proj(nd.x, nd.y, nd.z, P); px[i] = P[0]; py[i] = P[1]; pp[i] = P[2]; }
+  /* links, batched per cluster */
+  for (let k = 0; k < clusters.length; k++) { ctx.strokeStyle = clusters[k].hue; ctx.globalAlpha = .34 * fade; ctx.beginPath(); for (const l of links) { if (l[2] !== k) continue; ctx.moveTo(px[l[0]], py[l[0]]); ctx.lineTo(px[l[1]], py[l[1]]); } ctx.stroke(); }
+  /* nodes */
+  const base = n <= 60 ? 11 : n <= 400 ? 7.5 : 5;
+  for (let i = 0; i < n; i++) { const nd = nodes[i], tw = .7 + .3 * Math.sin(tNow * 2 + nd.ph), r = base * pp[i]; ctx.globalAlpha = tw * (i === winnerNode ? 1 : fade); ctx.drawImage(sprite(clusters[nd.k].hue), px[i] - r, py[i] - r, r * 2, r * 2); }
+  /* search beam */
+  if (active >= 0 && beam > 0 && active < n) {
+    ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = beam * .85; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(Q[0], Q[1]); ctx.lineTo(px[active], py[active]); ctx.stroke();
+    const r = 30 * pp[active] * (.6 + beam * .6); ctx.globalAlpha = beam; ctx.drawImage(sprite('#ffffff'), px[active] - r, py[active] - r, r * 2, r * 2);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  /* name labels (names only, never details) */
+  if (n) {
+    ctx.font = '11px ' + getComputedStyle(document.body).fontFamily; ctx.textBaseline = 'middle'; ctx.fillStyle = '#c9d6f5';
+    for (const i of labelIdx) { if (i >= n) continue; ctx.globalAlpha = Math.max(0, Math.min(.62, (pp[i] - .82) * 2.2)) * fade; if (ctx.globalAlpha < .03) continue; const nm = entrants[i] ? entrants[i].name : ''; ctx.fillText(nm.length > 24 ? nm.slice(0, 23) + '…' : nm, px[i] + 8, py[i]); }
+  }
+  /* cluster tags */
+  ctx.textBaseline = 'alphabetic';
+  for (const c of clusters) {
+    proj(c.x, c.y - .2, c.z, P); if (P[2] < .9) continue;
+    const a = Math.min(1, (P[2] - .9) * 5) * fade; if (a < .03) continue;
+    ctx.font = '700 10px Silkscreen, "Lucida Console", monospace'; const w1 = ctx.measureText(c.label).width;
+    ctx.font = '10px Silkscreen, "Lucida Console", monospace'; const w2 = W > 700 ? ctx.measureText(c.sub).width : 0;
+    const bw = Math.max(w1, w2) + 16, bh = w2 ? 34 : 20, bx = Math.round(P[0] + 10), by = Math.round(P[1] - bh);
+    ctx.globalAlpha = a * .82; ctx.fillStyle = 'rgba(6,9,22,.85)'; ctx.fillRect(bx, by, bw, bh);
+    ctx.globalAlpha = a; ctx.strokeStyle = c.hue; ctx.lineWidth = 1; ctx.strokeRect(bx + .5, by + .5, bw, bh);
+    ctx.fillStyle = c.hue; ctx.font = '700 10px Silkscreen, "Lucida Console", monospace'; ctx.fillText(c.label, bx + 8, by + 14);
+    if (w2) { ctx.fillStyle = '#9aa7c9'; ctx.font = '10px Silkscreen, "Lucida Console", monospace'; ctx.fillText(c.sub, bx + 8, by + 27); }
+  }
+  /* winner lock-on */
+  if (winnerNode >= 0 && winnerNode < n) {
+    flareT += dt; const x = px[winnerNode], y = py[winnerNode];
+    ctx.globalCompositeOperation = 'lighter';
+    const r = (46 + Math.sin(flareT * 3) * 6) * pp[winnerNode]; ctx.globalAlpha = 1; ctx.drawImage(sprite('#ffe9a8'), x - r, y - r, r * 2, r * 2);
+    ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 1.5;
+    for (let j = 0; j < 2; j++) { const t = ((flareT * .6 + j * .5) % 1); ctx.globalAlpha = (1 - t) * .8; ctx.beginPath(); ctx.arc(x, y, 14 + t * 70, 0, 6.2831853); ctx.stroke(); }
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = .95; ctx.save(); ctx.translate(x, y); ctx.rotate(RM.matches ? 0 : flareT * .7);
+    for (let j = 0; j < 4; j++) { ctx.rotate(1.5707963); ctx.beginPath(); ctx.moveTo(22, 12); ctx.lineTo(22, 22); ctx.lineTo(12, 22); ctx.stroke(); }
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- confetti: starts from the element that caused it ---------- */
+let bits = [];
+function burst(el, count = 150){
+  if (RM.matches) return;
+  const b = el.getBoundingClientRect(), ox = b.left + b.width / 2, oy = b.top + b.height / 2;
+  for (let i = 0; i < count; i++) { const a = Math.random() * 6.2831853, v = 240 + Math.random() * 620; bits.push({ x: ox + (Math.random() - .5) * b.width * .6, y: oy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 260, w: 5 + Math.random() * 7, h: 3 + Math.random() * 5, r: Math.random() * 6.28, vr: (Math.random() - .5) * 14, c: HUES[i % HUES.length], life: 0, max: 1.8 + Math.random() * 1.6 }); }
+}
+function drawFx(dt){
+  fctx.clearRect(0, 0, W, H); if (!bits.length) return;
+  bits = bits.filter(p => p.life < p.max && p.y < H + 40);
+  for (const p of bits) { p.life += dt; p.vy += 900 * dt; p.vx *= (1 - 1.2 * dt); p.vy *= (1 - .6 * dt); p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt; fctx.save(); fctx.translate(p.x, p.y); fctx.rotate(p.r); fctx.globalAlpha = Math.max(0, 1 - p.life / p.max); fctx.fillStyle = p.c; fctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * Math.abs(Math.cos(p.life * 9 + p.r))); fctx.restore(); }
+}
+
+/* ---------- the draw ---------- */
+let run = null;
+function startDraw(){
+  if (phase === 'drawing') return;
+  if (phase === 'revealed') { return; }
+  refresh(false);
+  if (rebuildTimer) { clearTimeout(rebuildTimer); rebuildTimer = 0; rebuild(); }
+  if (!pool.length) {
+    const b = $('btnDraw'); b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake');
+    swap($('msg'), entrants.length ? 'Everyone listed has been drawn. Reset the log to start over.' : 'Add at least one name first.');
+    blip(160, .18, 'sawtooth', .05); return;
+  }
+  /* the result is fixed here, before any animation */
+  const pick = pool[randInt(pool.length)], e = entrants[pick];
+  current = { name: e.name, details: e.details.slice(), key: e.key, raw: e.raw, t: Date.now(), status: 'pending', poolSize: pool.length, node: pick };
+  phase = 'drawing'; winnerNode = -1; dimOthers = 0; flareT = 0;
+  $('names').readOnly = true; $('btnDraw').disabled = true; swap($('drawText'), 'Searching');
+  for (const id of ['btnConfirm','btnAgain','btnCopy']) $(id).hidden = true;
+  const card = $('card'); card.className = 'card show search'; card.style.removeProperty('--win-size');
+  $('cardLabel').textContent = 'Searching ' + pool.length + (pool.length === 1 ? ' name' : ' names'); $('cardName').textContent = ''; $('cardSub').textContent = '';
+  setStatus('Searching', 'busy'); swap($('msg'), 'Searching the constellation.');
+  audio();
+  const hops = [];
+  if (!RM.matches) {
+    const N = pool.length === 1 ? 6 : 30; let at = 650;
+    for (let i = 0; i < N; i++) { const k = i / (N - 1); at += 70 + 470 * k * k * k; hops.push({ at, node: i === N - 1 ? pick : pool[Math.floor(Math.random() * pool.length)] }); }
+    for (let i = hops.length - 2; i > 0; i--) if (pool.length > 1 && hops[i].node === hops[i + 1].node) hops[i].node = pool[(pool.indexOf(hops[i].node) + 1) % pool.length];
+  }
+  run = { t: 0, i: 0, hops, end: RM.matches ? 900 : hops[hops.length - 1].at + 520 };
+}
+function stepDraw(dt){
+  if (!run) return;
+  run.t += dt * 1000;
+  const k = Math.min(1, run.t / run.end);
+  spin = 1 + 5 * Math.sin(Math.min(1, k * 1.15) * Math.PI) ; coreBoost = .35 + .65 * k;
+  while (run.i < run.hops.length && run.t >= run.hops[run.i].at) {
+    const h = run.hops[run.i]; active = h.node; beam = 1;
+    $('cardName').textContent = entrants[h.node] ? entrants[h.node].name : '';
+    blip(520 + run.i * 26, .045, 'triangle', .06); run.i++;
+  }
+  if (run.t >= run.end) reveal();
+}
+function reveal(){
+  run = null; phase = 'revealed'; active = -1; spin = .45; winnerNode = current.node; dimOthers = 1;
+  S.log.push({ name: current.name, details: current.details, key: current.key, raw: current.raw, t: current.t, status: 'pending', poolSize: current.poolSize });
+  save(); buildPool(); setCount(pool.length); renderLog();
+  showWinner();
+  chord(); burst($('cardName'), 190); setTimeout(() => burst($('cardName'), 110), 380);
+}
+function showWinner(){
+  const card = $('card'); card.className = 'card show win';
+  $('cardLabel').textContent = 'Winner'; $('cardName').textContent = current.name;
+  $('cardSub').textContent = 'Drawn at ' + timeStr(current.t) + ' from ' + current.poolSize + (current.poolSize === 1 ? ' name' : ' names');
+  fitName();
+  setStatus('Winner locked', 'locked'); swap($('msg'), 'Winner locked. Confirm they are here, or draw again.');
+  swap($('drawText'), 'Draw the winner'); $('btnDraw').hidden = true; $('btnDraw').disabled = false;
+  $('btnConfirm').hidden = false; $('btnAgain').hidden = pool.length === 0; $('btnCopy').hidden = false;
+  $('names').readOnly = false;
+}
+/* after a reload, put an unconfirmed winner back on screen so it can still be confirmed or redrawn */
+function restorePending(){
+  const l = S.log[S.log.length - 1];
+  if (!l || l.status !== 'pending') return;
+  let node = l.raw ? entrants.findIndex((e, i) => e.raw === l.raw && !pool.includes(i)) : -1;
+  if (node < 0) node = entrants.findIndex((e, i) => e.key === l.key && !pool.includes(i));
+  current = { name: l.name, details: (l.details || []).slice(), key: l.key, raw: l.raw, t: l.t, status: 'pending', poolSize: l.poolSize || entrants.length, node };
+  phase = 'revealed'; active = -1; spin = .45; winnerNode = node; dimOthers = node >= 0 ? 1 : 0;
+  showWinner();
+}
+function fitName(){
+  const card = $('card'), name = $('cardName'), box = $('center').getBoundingClientRect();
+  let size = Math.max(56, Math.min(200, box.width * .105));
+  card.style.setProperty('--win-size', size + 'px');
+  let guard = 0;
+  while (guard++ < 40 && size > 26 && (card.offsetHeight > box.height * .74 || name.scrollWidth > name.clientWidth + 1)) { size *= .92; card.style.setProperty('--win-size', size + 'px'); }
+}
+function backToIdle(){
+  phase = 'idle'; winnerNode = -1; dimOthers = 0; coreBoost = 0; spin = 1; current = null;
+  $('card').className = 'card'; $('btnDraw').hidden = false;
+  for (const id of ['btnConfirm','btnAgain','btnCopy']) $(id).hidden = true;
+  refresh(false); applySheet();
+}
+function confirmWinner(){
+  const l = S.log[S.log.length - 1]; if (!l || phase !== 'revealed') return;
+  l.status = 'confirmed'; save(); renderLog();
+  $('card').classList.add('confirmed'); $('cardLabel').textContent = 'Winner confirmed';
+  setStatus('Confirmed', 'locked'); swap($('msg'), 'Confirmed. Copy the result for the sponsor.');
+  $('btnConfirm').hidden = true; $('btnAgain').hidden = true;
+  blip(880, .5, 'sine', .08); burst($('btnCopy'), 60);
+}
+function drawAgain(){
+  const l = S.log[S.log.length - 1]; if (!l || phase !== 'revealed') return;
+  l.status = 'redrawn'; save();
+  phase = 'idle'; winnerNode = -1; dimOthers = 0; $('btnDraw').hidden = false;
+  startDraw();
+}
+
+/* ---------- modes ---------- */
+function togglePresent(on){
+  present = on === undefined ? !present : on; document.body.classList.toggle('present', present);
+  $('btnPresent').setAttribute('aria-pressed', String(present)); $('btnPresent').textContent = present ? 'Exit present' : 'Present';
+  requestAnimationFrame(() => { resize(); if (phase === 'revealed') fitName(); });
+}
+function toggleSound(){ S.sound = !S.sound; $('btnSound').setAttribute('aria-pressed', String(S.sound)); $('btnSound').textContent = S.sound ? 'Sound on' : 'Sound off'; save(); if (S.sound) blip(660, .08); }
+function fullscreen(){
+  try {
+    if (document.fullscreenElement) { document.exitFullscreen(); return; }
+    const p = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
+    if (p && p.catch) p.catch(() => toast('Fullscreen is blocked here. Use your browser’s own fullscreen instead.', 4200));
+    else if (!p) toast('Fullscreen is not available here. Use your browser’s own fullscreen instead.', 4200);
+  } catch (e) { toast('Fullscreen is blocked here. Use your browser’s own fullscreen instead.', 4200); }
+}
+
+/* ---------- wiring ---------- */
+function wire(){
+  const ta = $('names');
+  ta.addEventListener('input', () => { if (phase === 'drawing') return; S.raw = ta.value; S.sample = false; save(); refresh(true); });
+  ta.addEventListener('focus', () => { if (S.sample) ta.select(); });
+  $('btnClear').addEventListener('click', () => { S.raw = ''; S.sample = false; ta.value = ''; save(); refresh(true); ta.focus(); });
+  $('btnDedupe').addEventListener('click', () => { const f = dupFlags(), keep = entrants.filter((e, i) => !f[i]).map(e => e.raw); const removed = entrants.length - keep.length; S.raw = keep.join('\n'); ta.value = S.raw; save(); refresh(true); toast(removed + (removed === 1 ? ' duplicate removed' : ' duplicates removed')); });
+  $('sheetUrl').addEventListener('input', e => { S.sheetUrl = e.target.value.trim(); sheetErr = ''; save(); clearTimeout(sheetDebounce); sheetDebounce = setTimeout(() => { if (!S.sheetUrl) { S.sheetCache = []; sheetPending = null; save(); refresh(true); } else syncSheet(); }, 700); setSheetStatus(); });
+  $('btnSync').addEventListener('click', e => { syncSheet(); if (e.detail > 0) e.currentTarget.blur(); });
+  addEventListener('focus', () => syncSheet());
+  $('inTitle').addEventListener('input', e => { S.title = e.target.value; save(); $('outTitle').textContent = S.title || 'Raffle'; });
+  $('inPrize').addEventListener('input', e => { S.prize = e.target.value; save(); $('outPrize').textContent = S.prize; });
+  $('btnDraw').addEventListener('click', startDraw);
+  $('btnConfirm').addEventListener('click', confirmWinner);
+  $('btnAgain').addEventListener('click', drawAgain);
+  $('btnCopy').addEventListener('click', e => copyResult(e.currentTarget));
+  $('btnCopyLog').addEventListener('click', e => copyResult(e.currentTarget));
+  const letGo = e => { if (e.detail > 0) e.currentTarget.blur(); };
+  $('btnPresent').addEventListener('click', e => { togglePresent(); letGo(e); });
+  $('btnSound').addEventListener('click', e => { toggleSound(); letGo(e); });
+  $('btnFull').addEventListener('click', e => { fullscreen(); letGo(e); });
+  $('btnNames').addEventListener('click', () => { const on = document.body.classList.toggle('sheet'); $('btnNames').setAttribute('aria-pressed', String(on)); $('btnNames').textContent = on ? 'Close' : 'Names'; });
+  const askReset = on => { $('btnReset').hidden = on; $('btnResetYes').hidden = !on; $('btnResetNo').hidden = !on; };
+  $('btnReset').addEventListener('click', () => askReset(true));
+  $('btnResetNo').addEventListener('click', () => askReset(false));
+  $('btnResetYes').addEventListener('click', () => { S.log = []; save(); askReset(false); $('fallback').classList.remove('on'); backToIdle(); toast('Log erased. Everyone is back in the draw.'); });
+  addEventListener('keydown', e => {
+    const t = e.target, typing = t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable);
+    if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.code === 'Space' || e.key === 'Enter') { if (t && t.closest && t.closest('button,summary,a,select,[role="button"]')) return; e.preventDefault(); if (phase === 'idle') startDraw(); }
+    else if (e.key === 'p' || e.key === 'P') togglePresent();
+    else if (e.key === 'f' || e.key === 'F') fullscreen();
+    else if (e.key === 's' || e.key === 'S') toggleSound();
+    else if (e.key === 'Escape' && present) togglePresent(false);
+  });
+  addEventListener('resize', () => { resize(); if (phase === 'revealed') fitName(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (phase === 'revealed') fitName(); });
+}
+let raf = 0, last = 0;
+function frame(now){
+  raf = requestAnimationFrame(frame);
+  const dt = Math.min(.05, Math.max(0, (now - last) / 1000)); last = now;
+  if (phase === 'drawing') stepDraw(dt);
+  else { coreBoost += ((phase === 'revealed' ? .5 : 0) - coreBoost) * Math.min(1, dt * 3); }
+  beam = Math.max(0, beam - dt * 3.2);
+  drawBrain(dt); drawFx(dt);
+}
+function start(data){
+  if (data && data.S && typeof data.S === 'object') S = Object.assign(S, data.S);
+  else { try { const saved = JSON.parse(localStorage.getItem(KEY) || 'null'); if (saved && typeof saved === 'object') S = Object.assign(S, saved); } catch (e) {} }
+  if (!Array.isArray(S.log)) S.log = [];
+  S.log.forEach(l => { if (l.status === 'pending') l.status = 'confirmed' === l.status ? l.status : 'pending'; });
+  if (!S.sheetUrl && CONFIG.sheetUrl) S.sheetUrl = CONFIG.sheetUrl;
+  if (!Array.isArray(S.sheetCache)) S.sheetCache = [];
+  addFromHash();
+  $('names').value = S.raw; $('inTitle').value = S.title; $('inPrize').value = S.prize; $('sheetUrl').value = S.sheetUrl || '';
+  $('btnSound').setAttribute('aria-pressed', String(!!S.sound)); $('btnSound').textContent = S.sound ? 'Sound on' : 'Sound off';
+  buildStatic(); wire(); resize(); refresh(false); rebuild(); restorePending(); startSheet();
+  last = performance.now(); raf = requestAnimationFrame(frame);
+  try { if (window.claude && window.claude.hot && window.claude.hot.snapshot) window.claude.hot.snapshot(() => ({ S })); } catch (e) {}
+}
+window.__raffle = { randInt, parse, namesFromCsv, sheetCsvUrl };
+if (window.claude && window.claude.hot && window.claude.hot.ready) window.claude.hot.ready(start);
+else start((window.claude && window.claude.hot && window.claude.hot.data) || {});
+})();
+</script>
+</body>
+</html>
